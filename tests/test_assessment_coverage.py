@@ -79,7 +79,10 @@ class AssessmentCoverage(unittest.TestCase):
                          {'unknown': 1})
 
     def test_arm_main_saves_all_records_and_candidate_criteria_with_hash(self):
-        records = [row(KEY, {}), row('unrelated', {'resourceDetails': {'Source': 'Azure'}})]
+        records = [row(KEY, {'displayName': 'synthetic'}), row('unrelated', {'resourceDetails': {'Source': 'Azure'}})]
+        for record in records:
+            record.update(type='Microsoft.Security/assessments',
+                          id=f"/subscriptions/{SUB}/providers/Microsoft.Security/assessments/{record['name']}")
         responses = [{'id': SUB}, {'value': records}]
         argv = ['collect_assessments.py', '--subscription', SUB, '--cluster-id', CLUSTER,
                 '--phase', 'baseline', '--workload', 'proof', '--assessment-key', EXTRA_KEY]
@@ -134,7 +137,7 @@ class AssessmentCoverage(unittest.TestCase):
         payload = {'records': [{'id': CLUSTER + '/providers/Microsoft.Security/assessments/' + KEY,
                    'properties': {'accessToken': 'access-value', 'clientSecret': 'secret-value',
                                   'headers': {'Authorization': 'Bearer auth-value'},
-                                  'inputLink': 'https://example.invalid/run?api-version=1&sig=signed-value',
+                                  'inputLink': 'HtTpS://example.invalid/run?api-version=1&sig=signed-value',
                                   'normalLink': 'https://example.invalid/resource?id=' + KEY,
                                   'credentialPairs': [{'name': 'Authorization', 'value': 'pair-value'}]}}]}
         with tempfile.TemporaryDirectory() as temp:

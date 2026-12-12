@@ -15,6 +15,12 @@ import collect_assessments as collector
 sys.path.pop(0)
 
 SUB = '00000000-0000-0000-0000-000000000001'
+
+def assessment(name):
+    return {'name': name, 'type': 'Microsoft.Security/assessments',
+            'id': f'/subscriptions/{SUB}/providers/Microsoft.Security/assessments/{name}',
+            'properties': {'displayName': 'synthetic'}}
+
 CLUSTER = f'/subscriptions/{SUB}/resourceGroups/rg/providers/Microsoft.ContainerService/managedClusters/c1'
 URL = f'https://management.azure.com/subscriptions/{SUB}/providers/Microsoft.Security/assessments'
 ARGS = ['rest', '--method', 'get', '--url', URL]
@@ -108,7 +114,7 @@ class CollectorReadRecovery(unittest.TestCase):
             return exit_code, receipt, json.loads(raw), run.call_count
 
     def test_later_page_exhaustion_saves_incomplete_never_empty_export(self):
-        responses = [success({'id': SUB}), success({'value': [{'name': 'first'}], 'nextLink': URL + '?page=2'})]
+        responses = [success({'id': SUB}), success({'value': [assessment('first')], 'nextLink': URL + '?page=2'})]
         responses += [failure('ConnectionResetError confidential-diagnostic')] * 5
         code, receipt, payload, calls = self.run_main(responses)
         self.assertEqual(code, 1)
@@ -117,15 +123,15 @@ class CollectorReadRecovery(unittest.TestCase):
         self.assertFalse(payload['completePagination'])
         self.assertTrue(receipt['file'].endswith('-assessments-incomplete.json'))
         self.assertEqual(payload['partialAssessmentCount'], 1)
-        self.assertEqual(payload['pages'][0]['value'], [{'name': 'first'}])
+        self.assertEqual(payload['pages'][0]['value'], [assessment('first')])
         self.assertEqual(payload['error']['attempts'], 5)
         self.assertEqual(payload['error']['failureCategory'], 'transport-connection-reset')
         self.assertNotIn('assessmentCount', payload)
 
     def test_pagination_retry_keeps_every_page_including_empty_terminal_page(self):
-        responses = [success({'id': SUB}), success({'value': [{'name': 'first'}], 'nextLink': URL + '?page=2'}),
+        responses = [success({'id': SUB}), success({'value': [assessment('first')], 'nextLink': URL + '?page=2'}),
                      failure('ConnectionResetError'),
-                     success({'value': [{'name': 'second'}], 'nextLink': URL + '?page=3'}),
+                     success({'value': [assessment('second')], 'nextLink': URL + '?page=3'}),
                      success({'value': []})]
         code, receipt, payload, calls = self.run_main(responses)
         self.assertEqual((code, calls), (0, 5))
@@ -142,6 +148,13 @@ class CollectorReadRecovery(unittest.TestCase):
         self.assertEqual((code, calls), (1, 2))
         self.assertFalse(receipt['completePagination'])
         self.assertEqual(payload['error']['failureCategory'], 'pagination-or-response-validation')
+
+    def test_invalid_assessment_preserves_incomplete_capture(self):
+        for row in (None, {}, dict(assessment('first'), type='invalid'), dict(assessment('first'), properties=[])):
+            code, receipt, payload, _ = self.run_main([success({'id': SUB}), success({'value': [row]})])
+            self.assertEqual(code, 1)
+            self.assertFalse(receipt['completePagination'])
+            self.assertEqual(payload['pages'][0]['value'], [row])
 
     def test_successful_empty_export_is_distinct_from_failure(self):
         code, receipt, payload, calls = self.run_main([success({'id': SUB}), success({'value': []})])

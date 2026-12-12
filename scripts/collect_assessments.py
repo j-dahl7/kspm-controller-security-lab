@@ -1,7 +1,7 @@
 """Read-only, paginated Defender assessment capture. Raw output stays private.
 
 No controller field names are assumed: the October schema must be observed.
-Credentials are handled by Azure CLI and are never written by this collector.
+Azure CLI handles authentication. Redaction is best effort. Treat all responses as sensitive.
 """
 import argparse
 from datetime import datetime, timezone
@@ -227,6 +227,19 @@ def capture_pages(fetch, first_url, subscription, max_pages=1000, pages=None):
         if not isinstance(page, dict) or not isinstance(page.get('value'), list):
             raise ValueError('Unexpected assessment response shape')
         pages.append(page)
+        for record in page['value']:
+            if not isinstance(record, dict):
+                raise ValueError('Invalid assessment record')
+            name, rid, props = record.get('name'), record.get('id'), record.get('properties')
+            if (not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9._-]+', name)
+                    or not isinstance(rid, str)
+                    or not rid.lower().startswith(f'/subscriptions/{subscription}/'.lower())
+                    or not rid.lower().endswith('/providers/microsoft.security/assessments/' + name.lower())
+                    or str(record.get('type')).lower() != 'microsoft.security/assessments'
+                    or not isinstance(props, dict) or not props
+                    or not isinstance(props.get('metadata', {}), dict)
+                    or not isinstance(props.get('resourceDetails', {}), dict)):
+                raise ValueError('Malformed or out-of-scope assessment')
         url = page.get('nextLink')
         if url is not None and not isinstance(url, str):
             raise ValueError('Invalid nextLink')
@@ -333,7 +346,7 @@ def candidate_coverage(records, cluster_id, namespace, workload=None, assessment
 
     for index, record in enumerate(records):
         if not isinstance(record, dict):
-            continue
+            raise ValueError('Malformed candidate row')
         properties = record.get('properties') or {}
         metadata = properties.get('metadata') or {}
         identifiers = [record.get('name'), metadata.get('assessmentKey')]
@@ -448,7 +461,7 @@ def redact_credentials(value):
                 mark(path, 'unparseable-url')
                 return '[REDACTED URL]'
 
-        item = re.sub(r'https?://[^\s<>"\']+', scrub_url, item)
+        item = re.sub(r'https?://[^\s<>"\']+', scrub_url, item, flags=re.IGNORECASE)
         if re.search(r'\bBearer\s+[A-Za-z0-9._~+/-]+=*', item, re.IGNORECASE):
             item = re.sub(r'\bBearer\s+[A-Za-z0-9._~+/-]+=*', 'Bearer [REDACTED]', item, flags=re.IGNORECASE)
             mark(path, 'bearer-credential')

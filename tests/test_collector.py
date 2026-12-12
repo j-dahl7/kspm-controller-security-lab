@@ -8,6 +8,12 @@ spec = importlib.util.spec_from_file_location('collector', Path(__file__).resolv
 collector = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(collector)
 SUB = '00000000-0000-0000-0000-000000000001'
+
+def assessment(name):
+    return {'name': name, 'type': 'Microsoft.Security/assessments',
+            'id': f'/subscriptions/{SUB}/providers/Microsoft.Security/assessments/{name}',
+            'properties': {'displayName': 'synthetic'}}
+
 BASE = f'https://management.azure.com/subscriptions/{SUB}/providers/Microsoft.Security/assessments'
 
 
@@ -38,10 +44,10 @@ class CollectorBoundaries(unittest.TestCase):
             collector.cluster_uid({'resourceUID': 'one', 'resourceUid': 'two'})
 
     def test_pagination_keeps_every_record(self):
-        pages = {BASE: {'value': [{'id': 'first'}], 'nextLink': BASE + '?page=2'},
-                 BASE + '?page=2': {'value': [{'id': 'second'}]}}
+        pages = {BASE: {'value': [assessment('first')], 'nextLink': BASE + '?page=2'},
+                 BASE + '?page=2': {'value': [assessment('second')]}}
         result = collector.capture_pages(pages.__getitem__, BASE, SUB)
-        self.assertEqual([r['id'] for p in result for r in p['value']], ['first', 'second'])
+        self.assertEqual([r['name'] for p in result for r in p['value']], ['first', 'second'])
 
     def test_rejects_untrusted_next_link_before_fetch(self):
         called = []

@@ -68,6 +68,21 @@ class CaptureComparison(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unexpected Deployment name'):
             self.run_pair(before, rename(example(minute=1), 'arbitrary-workload'))
 
+    def test_unknown_empty_and_retired_owners(self):
+        for ref in ({'uid': 'unknown'}, {}, {'name': ' ', 'uid': ''}):
+            data = example()
+            data['pods'][0]['metadata']['ownerReferences'] = [dict(ref, kind='ReplicaSet', controller=True)]
+            with self.assertRaises(ValueError):
+                compare.validate_capture(data)
+        data = example()
+        old = copy.deepcopy(data['replicaSets'][0])
+        old['metadata'].update(name='retired', uid='retired')
+        old['desiredReplicas'] = 0
+        data['replicaSets'].append(old)
+        data['pods'][0]['metadata']['ownerReferences'][0].update(name='retired', uid='retired')
+        with self.assertRaisesRegex(ValueError, 'ReplicaSet target'):
+            compare.validate_capture(data)
+
     def test_valid_scaling_reports_counts_without_asserting_phase_outcome(self):
         result = self.run_pair(example(), example('scaled', 1, count=3))
         self.assertEqual(result['podUidCounts'], {'common': 1, 'new': 2, 'removed': 0})
