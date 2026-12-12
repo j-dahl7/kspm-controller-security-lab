@@ -34,6 +34,8 @@ def validate_receipt(raw, trusted_digest):
         raise ValueError('Unexpected managed node group')
     if node_id.lower() == group_id.lower():
         raise ValueError('Managed node group must be distinct')
+    if not isinstance(receipt.get('clusterResourceUid'), str) or not receipt['clusterResourceUid'].strip():
+        raise ValueError('Immutable cluster UID is required')
     expected_cleanup = group_id + '/providers/Microsoft.Logic/workflows/kspm-expiry-cleanup'
     if receipt.get('cleanupWorkflowId') and receipt['cleanupWorkflowId'].lower() != expected_cleanup.lower():
         raise ValueError('Unexpected cleanup workflow')
@@ -52,15 +54,15 @@ def validate_live(receipt, group, cluster, resources):
     node_name = receipt['nodeResourceGroupId'].rsplit('/', 1)[1]
     if cluster.get('nodeResourceGroup', '').lower() != node_name.lower():
         raise ValueError('Managed node group relationship changed')
-    if receipt.get('clusterResourceUid'):
-        if cluster_uid(cluster) != receipt['clusterResourceUid']:
-            raise ValueError('Cluster UID changed')
+    if not receipt.get('clusterResourceUid') or cluster_uid(cluster) != receipt['clusterResourceUid']:
+        raise ValueError('Cluster UID changed')
     allowed_ids = {receipt['clusterId'].lower()}
     if receipt.get('cleanupWorkflowId'):
         allowed_ids.add(receipt['cleanupWorkflowId'].lower())
-    unexpected = [item for item in resources if item.get('id', '').lower() not in allowed_ids]
-    if unexpected:
-        raise ValueError('Dedicated group contains unexpected resources; manual review required')
+    if (not isinstance(resources, list) or len(resources) != len(allowed_ids)
+            or any(not isinstance(item, dict) or not isinstance(item.get('id'), str) for item in resources)
+            or {item['id'].lower() for item in resources} != allowed_ids):
+        raise ValueError('Incomplete or unexpected group inventory. Manual review required.')
     for item in resources:
         if item.get('id', '').lower() == receipt.get('cleanupWorkflowId', '').lower():
             if item.get('tags', {}).get('experiment') != experiment or item.get('tags', {}).get('purpose') != 'kspm-controller-scope':
@@ -82,9 +84,11 @@ def main():
     if account['id'].lower() != sub.lower():
         raise ValueError('Wrong subscription context')
     exists = az_json(['group', 'exists', '--subscription', sub, '--name', GROUP])
-    if not exists:
+    if type(exists) is not bool:
+        raise RuntimeError('Main group existence could not be verified')
+    if exists is False:
         node_exists = az_json(['group', 'exists', '--subscription', sub, '--name', node_group])
-        if node_exists:
+        if node_exists is not False:
             raise RuntimeError('Main group absent but managed group remains; review required')
         print(json.dumps({'status': 'already-absent', 'resourcesChanged': False}))
         return

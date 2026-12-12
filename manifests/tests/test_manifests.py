@@ -129,8 +129,9 @@ class ManifestSafetyTests(unittest.TestCase):
         container = pod["containers"][0]
         self.assertEqual(set(container), {"name", "image", "imagePullPolicy", "securityContext", "resources"})
         self.assertEqual(container["name"], "pause")
-        self.assertRegex(container["image"],
-                         r"^registry\.k8s\.io/pause(?::3\.10\.1)?(?:@sha256:[a-f0-9]{64})?$")
+        pinned = r"^registry\.k8s\.io/pause(?::3\.10\.1)?@sha256:[a-f0-9]{64}$"
+        self.assertRegex(container["image"], pinned)
+        self.assertNotRegex("registry.k8s.io/pause:3.10.1", pinned)
         self.assertNotEqual(container["image"], "registry.k8s.io/pause")
         self.assertEqual(container["securityContext"], {
             "allowPrivilegeEscalation": False, "readOnlyRootFilesystem": False,
