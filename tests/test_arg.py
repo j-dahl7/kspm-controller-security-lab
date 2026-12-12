@@ -17,8 +17,8 @@ SUB = '00000000-0000-0000-0000-000000000001'
 
 
 def row(name='one', subscription=SUB):
-    return {'id': name, 'name': name, 'type': 'microsoft.security/assessments',
-            'subscriptionId': subscription, 'properties': {}}
+    return {'id': f'/subscriptions/{subscription}/providers/Microsoft.Security/assessments/{name}', 'name': name, 'type': 'microsoft.security/assessments',
+            'subscriptionId': subscription, 'properties': {'displayName': 'fixture'}}
 
 
 def page(rows=None, truncated=False, token=None):
@@ -36,7 +36,7 @@ class ArgCollectorBoundaries(unittest.TestCase):
             calls.append(body)
             return page([row('one')], 'true', 'next') if len(calls) == 1 else page([row('two')], 'false')
         pages = collector.capture_pages(fetch, SUB)
-        self.assertEqual([r['id'] for p in pages for r in p['data']], ['one', 'two'])
+        self.assertEqual([r['name'] for p in pages for r in p['data']], ['one', 'two'])
         for body in calls:
             self.assertEqual(body['subscriptions'], [SUB])
             self.assertEqual(body['query'], collector.QUERY)
@@ -59,6 +59,17 @@ class ArgCollectorBoundaries(unittest.TestCase):
     def test_other_subscription_row_rejected(self):
         with self.assertRaises(ValueError):
             collector.capture_pages(lambda _: page([row(subscription=SUB[:-1] + '2')]), SUB)
+
+    def test_malformed_ids_and_properties_make_capture_incomplete(self):
+        for change in ({'id': None}, {'id': 'one'}, {'id': row(subscription=SUB[:-1] + '2')['id']},
+                       {'name': 'other'}, {'properties': {}}, {'properties': None},
+                       {'properties': {'resourceDetails': []}}, {'properties': {'metadata': False}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                collector.capture_pages(lambda _: page([dict(row(), **change)]), SUB)
+        missing = page([row()])
+        del missing['count']
+        with self.assertRaises(ValueError):
+            collector.capture_pages(lambda _: missing, SUB)
 
     def test_wrong_resource_type_rejected(self):
         item = row()
