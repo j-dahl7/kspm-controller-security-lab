@@ -1,3 +1,7 @@
+<p align="center">
+  <a href="https://nineliveszerotrust.com/"><img src="https://raw.githubusercontent.com/j-dahl7/j-dahl7/7f740e91fb563554111dc37f13e59f8d0e969581/assets/nine-lives-banner.png" width="100%" alt="Nine Lives, Zero Trust — Curiosity Verified." /></a>
+</p>
+
 # Defender for Cloud: controller-scoped KSPM evidence lab
 
 Product observations recorded October 9, 2026 at 17:49 UTC: two runs on AKS 1.35.8 in North Central US. The observed result and sanitized evidence were reviewed for publication on October 12.
