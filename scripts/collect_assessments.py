@@ -201,6 +201,8 @@ def az_json(arguments, diagnostics=None):
 
 
 def validate_url(url, subscription):
+    if not isinstance(url, str) or not url or len(url) > 8192 or any(c.isspace() or ord(c) < 32 for c in url):
+        raise ValueError('Invalid assessment pagination URL')
     parsed = urlsplit(url)
     prefix = f'/subscriptions/{subscription}/providers/microsoft.security/assessments'
     path = unquote(parsed.path).lower()
@@ -209,6 +211,23 @@ def validate_url(url, subscription):
             or path != prefix.lower()):
         raise ValueError('Rejected assessment pagination URL outside the exact ARM collection')
     return url
+
+
+def validate_assessment(record, subscription):
+    if not isinstance(record, dict):
+        raise ValueError('Invalid assessment record')
+    name, rid, props = record.get('name'), record.get('id'), record.get('properties')
+    if (not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9._-]+', name)
+            or not isinstance(rid, str)
+            or any(part in ('', '.', '..') for part in rid.split('/')[1:])
+            or any(c in rid for c in ('?', '#', '\\'))
+            or not rid.lower().startswith(f'/subscriptions/{subscription}/'.lower())
+            or not rid.lower().endswith('/providers/microsoft.security/assessments/' + name.lower())
+            or str(record.get('type')).lower() != 'microsoft.security/assessments'
+            or not isinstance(props, dict) or not props
+            or not isinstance(props.get('metadata', {}), dict)
+            or not isinstance(props.get('resourceDetails', {}), dict)):
+        raise ValueError('Malformed or out-of-scope assessment')
 
 
 def capture_pages(fetch, first_url, subscription, max_pages=1000, pages=None):
@@ -228,20 +247,9 @@ def capture_pages(fetch, first_url, subscription, max_pages=1000, pages=None):
             raise ValueError('Unexpected assessment response shape')
         pages.append(page)
         for record in page['value']:
-            if not isinstance(record, dict):
-                raise ValueError('Invalid assessment record')
-            name, rid, props = record.get('name'), record.get('id'), record.get('properties')
-            if (not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9._-]+', name)
-                    or not isinstance(rid, str)
-                    or not rid.lower().startswith(f'/subscriptions/{subscription}/'.lower())
-                    or not rid.lower().endswith('/providers/microsoft.security/assessments/' + name.lower())
-                    or str(record.get('type')).lower() != 'microsoft.security/assessments'
-                    or not isinstance(props, dict) or not props
-                    or not isinstance(props.get('metadata', {}), dict)
-                    or not isinstance(props.get('resourceDetails', {}), dict)):
-                raise ValueError('Malformed or out-of-scope assessment')
+            validate_assessment(record, subscription)
         url = page.get('nextLink')
-        if url is not None and not isinstance(url, str):
+        if url is not None and (not isinstance(url, str) or not url.strip()):
             raise ValueError('Invalid nextLink')
     return pages
 

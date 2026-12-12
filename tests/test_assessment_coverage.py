@@ -106,7 +106,9 @@ class AssessmentCoverage(unittest.TestCase):
             self.assertNotIn(SUB, output.getvalue())
 
     def test_arg_main_saves_all_records_and_same_independent_selection(self):
-        records = [row('opaque', {'resourceDetails': {'ResourceType': 'k8s-deployment'}}), row('unrelated', {})]
+        records = [row('opaque', {'resourceDetails': {'ResourceType': 'k8s-deployment'}}), row('unrelated', {'displayName': 'other'})]
+        for record in records:
+            record['id'] = f"/subscriptions/{SUB}/providers/Microsoft.Security/assessments/{record['name']}"
         response = {'data': records, 'count': 2, 'resultTruncated': False}
         argv = ['collect_arg.py', '--subscription', SUB, '--cluster-id', CLUSTER, '--phase', 'baseline']
         with tempfile.TemporaryDirectory() as temp, patch.object(sys, 'argv', argv), \
