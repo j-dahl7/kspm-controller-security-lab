@@ -3,10 +3,30 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from prepare_run import validate_operator_cidr
+from prepare_run import validate_operator_cidr, verify_patch
+from unittest.mock import patch
+
+SUB = '00000000-0000-0000-0000-000000000001'
 
 
 class ParameterBoundaries(unittest.TestCase):
+    def test_version_preflight_checks_the_exact_region_and_patch(self):
+        profile = {'version': '1.35', 'patchVersions': {'1.35.8': {}}}
+        with patch('prepare_run.az_json', return_value={'values': [profile]}) as read:
+            verify_patch(SUB, 'eastus', '1.35.8')
+            args = read.call_args.args[0]
+            self.assertIn('/locations/eastus/kubernetesVersions?', args[-1])
+            self.assertEqual(args[:5], ['rest', '--method', 'get', '--subscription', SUB])
+        for rows in (None, [], [profile, profile], [dict(profile, isPreview=True)],
+                     [dict(profile, patchVersions={'1.35.9': {}})], [dict(profile, patchVersions=[])]):
+            with self.subTest(rows=rows), patch('prepare_run.az_json', return_value={'values': rows}):
+                with self.assertRaises(ValueError):
+                    verify_patch(SUB, 'eastus', '1.35.8')
+        with patch('prepare_run.az_json') as read:
+            with self.assertRaises(ValueError):
+                verify_patch(SUB, 'eastus', '1.35')
+            read.assert_not_called()
+
     def test_accepts_one_public_operator(self):
         self.assertEqual(validate_operator_cidr('8.8.8.8/32'), '8.8.8.8/32')
 

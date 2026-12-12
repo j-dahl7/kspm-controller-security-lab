@@ -129,11 +129,17 @@ The discovery milestone is an observed entity for the actual v2 workload, not ju
 
 What counts as the first Defender product observation: a genuine assessment correlated with verified recommendation metadata, whose observed target fields resolve to the lab namespace, current workload, and current cluster instance; a second view corroborating it; privately retained, hashed captures with service and collection timestamps distinguished. Record the exact identifier paths rather than assuming the finding name is the recommendation key. A pod-scoped record establishes the scope observed for that recommendation and resource at that time, not tenant-wide rollout status. Capture and review it without converting it into a controller-scope claim.
 
+The October 9 post-rollout record preserves two times. Its `recordedUtc` precedes the last portal capture by about 25 seconds. Use `asOfUtc` for the latest observation included in that record. The historical evidence files have not been changed.
+
 ## Reproduce the isolated environment
 
 Requires Python 3.12+, Azure CLI, Bicep, native `kubectl`, `kubelogin`, and permissions to create an AKS cluster and its scoped role assignments. The PowerShell example requires PowerShell 7.5+ so date strings remain strings. Set your own public operator IPv4 /32. Confirm the applicable Defender plan and `AgentlessDiscoveryForKubernetes` are already enabled; this lab never enables a subscription-wide plan for you.
 
 Choose an explicitly authorized time and spending limit for a new run. Microsoft gives up-to-24-hour visibility guidance, not a guaranteed arrival time or a demonstrated minimum of 48 hours. Stability and clearance claims need later service observations after each intervention. The helper accepts 1 to 72 hours for a new run. Run 2 is complete and was cleaned up with the user's approval on October 12. Its cancelled October 8 deadline is historical; the cleanup workflow was removed with the experiment group. Budget compute, disks, public IP, load balancer, Defender coverage and workflow runs separately. A short window may finish without product evidence.
+
+**Arrange manual cleanup before provisioning.** Set a separate expiry reminder for the responsible operator and a spending alert. The hourly workflow checks ownership after expiry and never deletes resources. A successful check still requires operator action. Charges can continue until cleanup is complete.
+
+The preparation script queries the [regional AKS version list](https://learn.microsoft.com/en-us/rest/api/aks/managed-clusters/list-kubernetes-versions?view=rest-aks-2025-09-01) before writing the private parameters. The default patch matches the historical experiment. If it is unavailable, review a supported patch and pass it explicitly with `--kubernetes-version`. The script never silently selects a replacement.
 
 **The setup commands below are for a new, separately authorized environment. The completed run-2 environment has been deleted; these commands do not restore its original resource identity.**
 
@@ -201,7 +207,7 @@ If automatic discovery access has not appeared, first verify the existing `Defen
 python scripts/collect_assessments.py --subscription <subscription-guid> --cluster-id <exact-cluster-resource-id> --phase baseline
 ```
 
-`scripts/collect_arg.py` independently collects the same documented assessment resource type through Azure Resource Graph. It follows `$skipToken`, rejects unaccounted truncation, and scopes the request to the supplied subscription. It accepts the same arguments as the ARM collector. These are separate data surfaces; compare capture times before interpreting different total counts.
+`scripts/collect_arg.py` independently collects the same documented assessment resource type through Azure Resource Graph. It validates the same assessment IDs and properties as the ARM collector, follows `$skipToken`, rejects unaccounted truncation, and scopes the request to the supplied subscription. It accepts the same arguments as the ARM collector. These are separate data surfaces; compare capture times before interpreting different total counts.
 
 Both collectors report `resourceTypeCounts` and `clusterReferencedAssessments`. The latter counts selected explicit assessed-resource IDs matching the cluster or a path below it. Zero does not prove that the service never processed the cluster, and does not exclude a finding on a virtual Kubernetes entity. Neither summary is an acceptance gate by itself.
 
@@ -314,7 +320,7 @@ The saved October 8-9 captures and screenshot inventory were preserved before te
 
 Cleanup must bind the exact subscription, resource-group ID and experiment tag to the deployment receipt. Refuse an existing or mismatched group. Delete only this experiment's group, then verify both it and the AKS-managed node group are gone. For a future timed run, or after an explicitly authorized deletion, check both groups again at approximately 15 and 75 minutes; an accepted asynchronous deletion request is not proof of completion. If the experiment group remains, inspect its state and use the ownership-checked cleanup helper for manual cleanup, then verify again. If only the managed node group remains, the helper refuses deletion and requires separate ownership review; it never directly deletes the managed group. Preserve existing subscription security plans and all other lab resources.
 
-`scripts/prepare_run.py` prepares private ARM parameters from the signed-in operator and a public IPv4 /32. It creates no resources. `scripts/cleanup_lab.py` defaults to read-only planning and requires a deployment receipt plus its separately retained SHA-256 digest. It checks live identities, tags, the managed-node-group relationship, and unexpected resources. `--execute` requests deletion; a later read must confirm completion. Neither helper schedules cleanup by itself.
+`scripts/prepare_run.py` prepares private ARM parameters from the signed-in operator and a public IPv4 /32. It creates no resources. `scripts/cleanup_lab.py` defaults to read-only planning and requires a deployment receipt plus its separately retained SHA-256 digest. It checks live identities, tags, both directions of the managed-node-group relationship and the exact main group inventory. Execution repeats those checks. Before authorizing cleanup, verify the managed group contains only AKS resources. If its ownership evidence is missing, stop for manual review. `--execute` requests deletion; a later read must confirm completion. Neither helper schedules cleanup by itself.
 
 Bind every cleanup receipt to the instance's subscription, resource group, cluster ID and immutable UID, experiment tag, managed node group and workflow ID. Use the separately retained digest for every future verification. The Kubernetes collector reports exact policy and quota specification agreement separately from presence. Differences can include provider defaults and require review.
 
