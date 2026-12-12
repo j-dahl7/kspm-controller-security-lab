@@ -112,7 +112,7 @@ def metadata(resource, kind):
     value = resource.get('metadata', {})
     if resource.get('kind') != kind or value.get('namespace') != NAMESPACE:
         raise ValueError('Resource kind or namespace is outside the fixture')
-    if not value.get('name') or not value.get('uid'):
+    if any(not isinstance(value.get(key), str) or not value[key].strip() for key in ('name', 'uid')):
         raise ValueError('Resource identity is incomplete')
     allowed = ('name', 'namespace', 'uid', 'generation', 'resourceVersion', 'creationTimestamp',
                'deletionTimestamp')
@@ -138,8 +138,10 @@ def controller_owner(resource, kind, owners):
     refs = [owner for owner in resource['metadata'].get('ownerReferences', [])
             if owner.get('controller') is True]
     if (len(refs) != 1 or refs[0].get('kind') != kind
-            or owners.get(refs[0].get('uid')) != refs[0].get('name')):
+            or any(not isinstance(refs[0].get(k), str) or not refs[0][k].strip() for k in ('name', 'uid'))
+            or refs[0]['uid'] not in owners or owners[refs[0]['uid']] != refs[0]['name']):
         raise ValueError('Resource does not belong to the fixture owner chain')
+    return refs[0]['uid']
 
 
 def conditions(status):
@@ -184,9 +186,12 @@ def snapshot(deployment, replicasets, pods, networkpolicies, quotas, phase,
     for item in rs_items:
         controller_owner(item, 'Deployment', {dep['metadata']['uid']: deployment_name})
     rs_owners = {item['metadata']['uid']: item['metadata']['name'] for item in rs_items}
+    pod_counts = dict.fromkeys(rs_owners, 0)
+    if len(rs_owners) != len(rs_items) or len({p['metadata']['uid'] for p in pod_items}) != len(pod_items):
+        raise ValueError('Duplicate object UID')
     selected_pods = []
     for item in pod_items:
-        controller_owner(item, 'ReplicaSet', rs_owners)
+        pod_counts[controller_owner(item, 'ReplicaSet', rs_owners)] += 1
         status = item.get('status', {})
         selected_pods.append({'kind': 'Pod', 'metadata': metadata(item, 'Pod'),
                               'spec': pod_spec(item.get('spec', {})), 'phase': status.get('phase'),
@@ -200,6 +205,9 @@ def snapshot(deployment, replicasets, pods, networkpolicies, quotas, phase,
                        'spec': item.get('spec', {}), 'status': item.get('status', {})}
                       for item in list_items(quotas, 'ResourceQuota')]
     missing = []
+    if any(type(rs.get('spec', {}).get('replicas')) is not int
+           or rs['spec']['replicas'] != pod_counts[rs['metadata']['uid']] for rs in rs_items):
+        missing.append('replicaset-pod-count-mismatch')
     desired = dep['desiredReplicas']
     if not isinstance(desired, int) or isinstance(desired, bool) or desired < 1:
         missing.append('deployment-replica-target-missing')
@@ -220,9 +228,16 @@ def snapshot(deployment, replicasets, pods, networkpolicies, quotas, phase,
         missing.append('network-policy-not-observed')
     if not any(item['metadata']['name'] == 'lab-resource-budget' for item in resource_quotas):
         missing.append('resource-quota-not-observed')
+    agreement = {}
+    for fixture, observed in [('default-deny-networkpolicy', networks), ('resource-quota', resource_quotas)]:
+        path = Path(__file__).resolve().parents[1] / 'manifests' / (fixture + '.json')
+        expected = json.loads(path.read_text(encoding='utf8'))
+        specs = [row['spec'] for row in observed if row['metadata']['name'] == expected['metadata']['name']]
+        agreement[fixture] = specs == [expected['spec']]
     return {'phase': phase, 'namespace': NAMESPACE, 'deployment': dep,
             'replicaSets': [controller_record(item, 'ReplicaSet') for item in rs_items],
             'pods': selected_pods, 'networkPolicies': networks, 'resourceQuotas': resource_quotas,
+            'exactFixtureSpecAgreement': agreement,
             'captureComplete': not missing, 'missingEvidence': missing,
             'scope': 'Observed Kubernetes state only; not Defender assessment evidence'}
 
@@ -287,6 +302,9 @@ def main():
                   experimentId=args.experiment_id,
                   clusterResourceUid=cluster_uid(cluster), apiHostnameVerified=True,
                   clusterSecurityState=cluster_security_state(cluster))
+    if not isinstance(result['clusterResourceUid'], str) or not result['clusterResourceUid'].strip():
+        result['captureComplete'] = False
+        result['missingEvidence'].append('cluster-uid-unavailable')
     path, digest = save_capture(result, ensure_private_directory())
     print(json.dumps({'file': path.name, 'sha256': digest, 'phase': args.phase,
                       'namespace': NAMESPACE, 'deployment': selected,

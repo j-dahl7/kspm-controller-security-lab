@@ -79,8 +79,10 @@ def owners_match(meta, kind, allowed):
             'Invalid owner references.')
     controlling = [ref for ref in refs if ref.get('controller') is True]
     require(len(controlling) == 1 and controlling[0].get('kind') == kind
-            and allowed.get(controlling[0].get('uid')) == controlling[0].get('name'),
+            and text_value(controlling[0].get('uid')) and text_value(controlling[0].get('name'))
+            and controlling[0]['uid'] in allowed and allowed[controlling[0]['uid']] == controlling[0]['name'],
             'Object owner chain does not match the captured Deployment.')
+    return controlling[0]['uid']
 
 
 def containers(spec):
@@ -138,11 +140,12 @@ def validate_capture(value):
     pods = value.get('pods')
     require(isinstance(pods, list) and len(pods) == desired, 'Pod count is incomplete.')
     seen = set()
+    pod_counts = dict.fromkeys(allowed_rs, 0)
     for pod in pods:
         pod_meta = object_metadata(pod, 'Pod')
         require(pod_meta['uid'] not in seen, 'Duplicate Pod UID.')
         seen.add(pod_meta['uid'])
-        owners_match(pod_meta, 'ReplicaSet', allowed_rs)
+        pod_counts[owners_match(pod_meta, 'ReplicaSet', allowed_rs)] += 1
         require(pod.get('phase') == 'Running' and any(
             row.get('type') == 'Ready' and row.get('status') == 'True'
             for row in pod.get('conditions', []) if isinstance(row, dict)), 'Pod is not ready.')
@@ -152,6 +155,8 @@ def validate_capture(value):
                 and all(isinstance(row, dict) and row.get('ready') is True for row in statuses)
                 and {row.get('name') for row in statuses} == set(spec),
                 'Container readiness evidence is incomplete.')
+    require(all(pod_counts[rs['metadata']['uid']] == rs['desiredReplicas'] for rs in replica_sets),
+            'Pod count does not match each ReplicaSet target.')
 
 
 def pod_details(value, name):
