@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import sys
 import unittest
+import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from cleanup_lab import validate_receipt, validate_live
@@ -26,6 +28,27 @@ class CleanupBoundaries(unittest.TestCase):
         return ({'id': RG, 'tags': dict(tags)},
                 {'id': AKS, 'tags': dict(tags), 'nodeResourceGroup': 'MC_lab_nodes_eastus', 'resourceUID': 'uid-1'},
                 [{'id': AKS}])
+
+    def test_strict_absence_and_zero_mutations(self):
+        import cleanup_lab
+        with tempfile.TemporaryDirectory() as folder:
+            receipt = Path(folder) / 'receipt'
+            receipt.write_text(json.dumps(RECEIPT))
+            digest = hashlib.sha256(receipt.read_bytes()).hexdigest()
+            args = ['cleanup', '--receipt', str(receipt), '--receipt-sha256', digest, '--execute']
+            for bad in [0, '', None, 'false', {}, []]:
+                for reads in [[bad], [False, bad]]:
+                    with patch.object(sys, 'argv', args), patch.object(cleanup_lab, 'az_json', side_effect=[{'id': SUB}, *reads]) as az:
+                        with self.assertRaises(RuntimeError):
+                            cleanup_lab.main()
+                        self.assertFalse(any('delete' in call.args[0] for call in az.call_args_list))
+
+    def test_expiry_has_no_delete_and_checks_complete_inventory(self):
+        src = (Path(__file__).resolve().parents[1] / 'infra/cleanup.bicep').read_text()
+        for key in ('resourceUID', 'nextLink', 'intersection(', 'ReviewRequired', 'readerRoleId'):
+            self.assertIn(key, src)
+        self.assertIn("value\\']),2)", src)
+        self.assertNotIn("method: 'DELETE'", src)
 
     def test_accepts_exact_owned_resources(self):
         self.valid_receipt(RECEIPT)

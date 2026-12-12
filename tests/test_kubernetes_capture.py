@@ -98,7 +98,7 @@ class KubernetesCaptureBoundaries(unittest.TestCase):
         values = fixtures()
         values[0]['metadata']['name'] = name
         values[1]['items'][0]['metadata']['ownerReferences'][0]['name'] = name
-        cluster = {'id': CLUSTER_ID, 'fqdn': 'expected.azmk8s.io',
+        cluster = {'id': CLUSTER_ID, 'resourceUid': 'fixture', 'fqdn': 'expected.azmk8s.io',
                    'tags': {'experiment': 'kspm-123456', 'purpose': 'kspm-controller-scope'}}
         with tempfile.TemporaryDirectory() as temp:
             config = Path(temp) / 'config'

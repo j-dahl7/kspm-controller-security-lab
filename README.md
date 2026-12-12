@@ -167,13 +167,27 @@ if (Test-Path -LiteralPath $kubeconfig) { throw 'Use a new dedicated kubeconfig 
 Invoke-LabChecked { az group create --name $rg --location northcentralus --subscription $sub --tags "experiment=$experiment" 'purpose=kspm-controller-scope' "expiresUtc=$expiry" }
 Invoke-LabChecked { az bicep build --file infra/main.bicep --outfile infra/main.json }
 Invoke-LabChecked { az bicep build --file infra/cleanup.bicep --outfile infra/cleanup.json }
-Invoke-LabChecked { az deployment group create --name kspm-cleanup --resource-group $rg --subscription $sub --template-file infra/cleanup.json --parameters "experimentId=$experiment" "expiresUtc=$expiry" 'contributorRoleId=b24988ac-6180-42a0-ab88-20f7382dd24c' }
-Invoke-LabChecked { az deployment group create --name kspm-lab --resource-group $rg --subscription $sub --template-file infra/main.json --parameters "@$parameterFile" }
+$aks = (Invoke-LabChecked { az deployment group create --name kspm-lab --resource-group $rg --subscription $sub --template-file infra/main.json --parameters "@$parameterFile" --query properties.outputs -o json }) | ConvertFrom-Json
+$live = (Invoke-LabChecked { az aks show --name $clusterName --resource-group $rg --subscription $sub -o json }) | ConvertFrom-Json
+if ($aks.clusterId.value -ne $clusterId -or $live.id -ne $clusterId -or !$live.resourceUid -or !$live.nodeResourceGroup -or $live.nodeResourceGroup -ne $aks.nodeResourceGroup.value -or $live.tags.experiment -ne $experiment) { throw 'Review cluster identity immediately.' }
+$guard = (Invoke-LabChecked { az deployment group create --name kspm-cleanup --resource-group $rg --subscription $sub --template-file infra/cleanup.json --parameters "experimentId=$experiment" "expiresUtc=$expiry" "clusterResourceUid=$($live.resourceUid)" --query properties.outputs -o json }) | ConvertFrom-Json -DateKind String
+$groupId = "/subscriptions/$sub/resourceGroups/$rg"
+if ($guard.cleanupId.value -ne "$groupId/providers/Microsoft.Logic/workflows/kspm-expiry-cleanup" -or $guard.scheduledUtc.value -ne $expiry) { throw 'Review workflow identity and deadline.' }
+$receiptFile = Join-Path 'private' "$experiment-cleanup.json"
+@{subscriptionId=$sub; resourceGroupId=$groupId; clusterId=$aks.clusterId.value; clusterResourceUid=$live.resourceUid; experimentId=$experiment; nodeResourceGroupId="/subscriptions/$sub/resourceGroups/$($aks.nodeResourceGroup.value)"; cleanupWorkflowId=$guard.cleanupId.value} | ConvertTo-Json | Out-File -FilePath $receiptFile -NoClobber -Encoding utf8NoBOM
+$digest = (Get-FileHash -LiteralPath $receiptFile -Algorithm SHA256).Hash.ToLowerInvariant()
+Invoke-LabChecked { python scripts/cleanup_lab.py --receipt $receiptFile --receipt-sha256 $digest }
+Write-Host "Retain the verified SHA-256 separately in approved monitoring records: $digest"
+```
+
+Save the digest separately, schedule a staffed cleanup window and configure alerts for workflow failures before proceeding. New deployments use a **read-only expiry check**. Charges continue until an authorized operator completes cleanup. Never upgrade an existing Contributor workflow in place.
+
+```powershell
 Invoke-LabChecked { az aks get-credentials --name $clusterName --resource-group $rg --subscription $sub --file $kubeconfig --format exec }
 Invoke-LabChecked { kubelogin convert-kubeconfig -l azurecli --kubeconfig $kubeconfig }
 ```
 
-The wrapper stops on nonzero native exit codes rather than continuing after a failed deployment or capture. An interrupted setup is not permission to rerun over an existing group; reconcile the recorded resources first. The Azure-hosted cleanup workflow starts at the explicit UTC deadline and checks group identity and ownership before deletion. Verify the final deletion of the cluster and managed node group; workflow deployment alone is not completed cleanup.
+The wrapper stops on a failed native command. On interruption, reconcile the group, cluster and workflow immediately with the operator. Avoid rerunning over an existing group. The expiry check uses Reader access and rejects an incomplete inventory, changed cluster UID or extra resource. Even a successful check requires manual cleanup and verification of both groups.
 
 For future timed runs only, and after explicit approval, extending a deadline takes two writes that must agree: redeploy `infra/cleanup.bicep` with the new `expiresUtc`, then merge the group's `expiresUtc` tag to the identical string. Use `az tag update --resource-id <group-id> --operation Merge --tags expiresUtc=<approved-UTC-value>` or `az group update --set tags.expiresUtc=<approved-UTC-value>`; replacing all tags would remove the ownership tags and disarm the guard. Read back the group tag, trigger `startTime`, and deadline literal in the deployed expression and confirm all three agree. A skipped pre-deadline run cannot prove those values match. If either write fails, reconcile the deployed guard and tags immediately rather than assuming either deadline remains armed.
 
@@ -298,11 +312,11 @@ The pre-cleanup October 12 check found the subscription Disabled and the cluster
 
 The saved October 8-9 captures and screenshot inventory were preserved before teardown. They remain the basis for the product results. A new live Kubernetes capture was unavailable with the control plane deallocated; the cluster was not restarted. Resource deletion on October 12 is separate from the observed recommendation disappearance on October 9 and adds no new Defender assessment result. Automatic checks remain paused.
 
-Cleanup must bind the exact subscription, resource-group ID and experiment tag to the deployment receipt. Refuse an existing or mismatched group. Delete only this experiment's group, then verify both it and the AKS-managed node group are gone. For a future timed run, or after an explicitly authorized deletion, check both groups again at approximately 15 and 75 minutes; an accepted asynchronous deletion request is not proof of completion. If the experiment group remains, inspect its state and use the ownership-checked cleanup helper as the fallback, then verify again. If only the managed node group remains, the helper refuses deletion and requires separate ownership review; it never directly deletes the managed group. Preserve existing subscription security plans and all other lab resources.
+Cleanup must bind the exact subscription, resource-group ID and experiment tag to the deployment receipt. Refuse an existing or mismatched group. Delete only this experiment's group, then verify both it and the AKS-managed node group are gone. For a future timed run, or after an explicitly authorized deletion, check both groups again at approximately 15 and 75 minutes; an accepted asynchronous deletion request is not proof of completion. If the experiment group remains, inspect its state and use the ownership-checked cleanup helper for manual cleanup, then verify again. If only the managed node group remains, the helper refuses deletion and requires separate ownership review; it never directly deletes the managed group. Preserve existing subscription security plans and all other lab resources.
 
 `scripts/prepare_run.py` prepares private ARM parameters from the signed-in operator and a public IPv4 /32. It creates no resources. `scripts/cleanup_lab.py` defaults to read-only planning and requires a deployment receipt plus its separately retained SHA-256 digest. It checks live identities, tags, the managed-node-group relationship, and unexpected resources. `--execute` requests deletion; a later read must confirm completion. Neither helper schedules cleanup by itself.
 
-Receipt fields: `subscriptionId`, `resourceGroupId`, `clusterId`, `experimentId`, `nodeResourceGroupId`, `cleanupWorkflowId` for the deployed cleanup workflow, and optional `clusterResourceUid` if returned by Azure. Create one receipt per cluster instance from successful live deployment outputs and record its digest in the authorized monitoring configuration. Never synthesize a receipt from guessed resource identities, and never reuse a receipt across instances that share names.
+Bind every cleanup receipt to the instance's subscription, resource group, cluster ID and immutable UID, experiment tag, managed node group and workflow ID. Use the separately retained digest for every future verification. The Kubernetes collector reports exact policy and quota specification agreement separately from presence. Differences can include provider defaults and require review.
 
 ## Sources
 
