@@ -69,6 +69,20 @@ def validate_live(receipt, group, cluster, resources):
                 raise ValueError('Cleanup workflow ownership changed')
 
 
+def validate_current_inventory(receipt):
+    sub = receipt['subscriptionId']
+    group = az_json(['group', 'show', '--subscription', sub, '--name', GROUP])
+    cluster = az_json(['aks', 'show', '--subscription', sub, '--resource-group', GROUP, '--name', CLUSTER])
+    resources = az_json(['resource', 'list', '--subscription', sub, '--resource-group', GROUP])
+    validate_live(receipt, group, cluster, resources)
+    node_group = receipt['nodeResourceGroupId'].rsplit('/', 1)[1]
+    managed = az_json(['group', 'show', '--subscription', sub, '--name', node_group])
+    if (not isinstance(managed, dict)
+            or str(managed.get('id')).lower() != receipt['nodeResourceGroupId'].lower()
+            or str(managed.get('managedBy')).lower() != receipt['clusterId'].lower()):
+        raise ValueError('Cannot verify managed node group ownership. Manual review required.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--receipt', type=Path, required=True)
@@ -92,14 +106,14 @@ def main():
             raise RuntimeError('Main group absent but managed group remains; review required')
         print(json.dumps({'status': 'already-absent', 'resourcesChanged': False}))
         return
-    group = az_json(['group', 'show', '--subscription', sub, '--name', GROUP])
-    cluster = az_json(['aks', 'show', '--subscription', sub, '--resource-group', GROUP, '--name', CLUSTER])
-    resources = az_json(['resource', 'list', '--subscription', sub, '--resource-group', GROUP])
-    validate_live(receipt, group, cluster, resources)
+    validate_current_inventory(receipt)
     if not args.execute:
         print(json.dumps({'status': 'validated-plan-only', 'resourceGroup': GROUP,
                           'cluster': CLUSTER, 'changesPricing': False}))
         return
+    # Require fresh proof before a destructive operation. The trusted receipt
+    # is immutable for this run, but the live group contents may have changed.
+    validate_current_inventory(receipt)
     # Delete the containing experiment group; AKS owns removal of its managed node group.
     # No direct managed-node-group deletion or subscription-wide cleanup is permitted.
     az_json(['group', 'delete', '--subscription', sub, '--name', GROUP, '--yes', '--no-wait'])

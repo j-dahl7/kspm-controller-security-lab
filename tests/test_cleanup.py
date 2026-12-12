@@ -43,6 +43,31 @@ class CleanupBoundaries(unittest.TestCase):
                             cleanup_lab.main()
                         self.assertFalse(any('delete' in call.args[0] for call in az.call_args_list))
 
+    def test_final_inventory_and_reverse_managed_relationship_are_required(self):
+        import cleanup_lab
+        managed = {'id': NODE, 'managedBy': AKS}
+        group, cluster, resources = self.objects()
+        with tempfile.TemporaryDirectory() as folder:
+            receipt = Path(folder) / 'receipt'
+            receipt.write_text(json.dumps(RECEIPT))
+            digest = hashlib.sha256(receipt.read_bytes()).hexdigest()
+            args = ['cleanup', '--receipt', str(receipt), '--receipt-sha256', digest, '--execute']
+            reads = [{'id': SUB}, True, group, cluster, resources, managed]
+            for second in ([group, cluster, resources, {}],
+                           [group, cluster, resources, dict(managed, managedBy='other')],
+                           [group, cluster, resources + [{'id': 'unexpected'}]]):
+                with patch.object(sys, 'argv', args), patch.object(cleanup_lab, 'az_json', side_effect=reads + second) as az:
+                    with self.assertRaises(ValueError):
+                        cleanup_lab.main()
+                    self.assertFalse(any('delete' in call.args[0] for call in az.call_args_list))
+            with patch.object(sys, 'argv', args), patch.object(cleanup_lab, 'az_json',
+                    side_effect=reads + [group, cluster, resources, managed, None]) as az, patch('builtins.print') as output:
+                cleanup_lab.main()
+                self.assertEqual([call.args[0][:2] for call in az.call_args_list if 'delete' in call.args[0]],
+                                 [['group', 'delete']])
+                self.assertEqual(json.loads(output.call_args.args[0])['status'], 'deletion-requested-not-verified')
+            self.assertTrue(receipt.is_file())
+
     def test_expiry_has_no_delete_and_checks_complete_inventory(self):
         src = (Path(__file__).resolve().parents[1] / 'infra/cleanup.bicep').read_text()
         for key in ('resourceUID', 'nextLink', 'intersection(', 'ReviewRequired', 'readerRoleId'):

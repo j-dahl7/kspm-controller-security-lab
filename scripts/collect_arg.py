@@ -12,7 +12,7 @@ import tempfile
 from collect_assessments import (GUID, DEFAULT_ASSESSMENT_KEYS, CLUSTER_REFERENCE_DEFINITION,
                                  az_json, cluster_reference_count, ensure_private_directory,
                                  resource_type_counts, schema_paths, candidate_coverage,
-                                 validate_capture_scope, write_private_capture)
+                                 validate_assessment, validate_capture_scope, write_private_capture)
 
 ARG_URL = 'https://management.azure.com/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01'
 QUERY = ('securityresources '
@@ -71,10 +71,8 @@ def capture_pages(fetch, subscription, max_pages=1000):
             if (not isinstance(row_subscription, str)
                     or row_subscription.lower() != subscription.lower()):
                 raise ValueError('ARG returned an assessment outside the requested subscription')
-            if (not isinstance(record.get('type'), str)
-                    or record['type'].lower() != 'microsoft.security/assessments'):
-                raise ValueError('ARG returned an unexpected resource type')
-        if 'count' in page and (type(page['count']) is not int or page['count'] != len(page['data'])):
+            validate_assessment(record, subscription)
+        if type(page.get('count')) is not int or page['count'] != len(page['data']):
             raise ValueError('ARG row count does not match its data')
         truncated = truncation_state(page.get('resultTruncated'))
         next_token = page.get('$skipToken')
